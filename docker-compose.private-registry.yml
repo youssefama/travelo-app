@@ -1,0 +1,45 @@
+services:
+  private-registry:
+    image: registry:2
+    container_name: travelo-private-registry
+    ports:
+      - "5001:5000"
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_LOG_LEVEL: info
+    volumes:
+      - registry_data:/var/lib/registry
+    networks:
+      - registry-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5000/v2/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+  registry-ui:
+    image: joxit/docker-registry-ui:latest
+    container_name: travelo-registry-ui
+    ports:
+      - "8888:80"
+    environment:
+      REGISTRY_TITLE:          "NeoTech Private Registry"
+      NGINX_PROXY_PASS_URL:    "http://private-registry:5000"
+      DELETE_IMAGES:           "true"
+      SHOW_CONTENT_DIGEST:     "true"
+      SINGLE_REGISTRY:         "true"
+      CATALOG_ELEMENTS_LIMIT:  "100"
+    networks:
+      - registry-network
+    depends_on:
+      private-registry:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  registry_data:
+    driver: local
+
+networks:
+  registry-network:
+    driver: bridge

@@ -1,0 +1,140 @@
+services:
+  traefik:
+    image: traefik:v2.11
+    command:
+      - "--api.dashboard=true"
+      - "--api.insecure=true"
+      - "--providers.docker=true"
+      - "--providers.docker.swarmMode=true"
+      - "--providers.docker.exposedByDefault=false"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "80:80"
+      - "8080:8080"    
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - travelo-overlay
+    deploy:
+      placement:
+        constraints:
+          - node.role == manager         
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+  travelo-database:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: "chaima2003"
+      MYSQL_DATABASE: "travelo_db"
+      MYSQL_ROOT_HOST: "%"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - travelo-overlay
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager        
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1024M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+        max_attempts: 5
+        window: 120s
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-pchaima2003"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+  backend:
+    image: localhost:5001/travelo-backend:1.0.2
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://travelo-database:3306/travelo_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: chaima2003
+      SPRING_DATASOURCE_HIKARI_INITIALIZATIONFAILTIMEOUT: -1
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics
+    networks:
+      - travelo-overlay
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1                   
+        delay: 30s                       
+        failure_action: rollback        
+        order: start-first               
+      rollback_config:
+        parallelism: 1
+        delay: 10s
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1536M
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+        delay: 30s
+        max_attempts: 10
+        window: 300s
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.backend.rule=Host(`api.travelo.local`)"
+        - "traefik.http.routers.backend.entrypoints=web"
+        - "traefik.docker.network=travelo-stack_travelo-overlay"
+        - "traefik.http.services.backend.loadbalancer.server.port=8080"
+        - "traefik.http.services.backend.loadbalancer.healthcheck.path=/actuator/health"
+        - "traefik.http.services.backend.loadbalancer.healthcheck.interval=10s"
+  frontend:
+    image: localhost:5001/travelo-frontend:1.0.1
+    networks:
+      - travelo-overlay
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+        failure_action: rollback
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 60s
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.frontend.rule=Host(`travelo.local`)"
+        - "traefik.http.routers.frontend.entrypoints=web"
+        - "traefik.docker.network=travelo-stack_travelo-overlay"
+        - "traefik.http.services.frontend.loadbalancer.server.port=80"
+        - "traefik.http.services.frontend.loadbalancer.healthcheck.path=/"
+        - "traefik.http.services.frontend.loadbalancer.healthcheck.interval=10s"
+volumes:
+  mysql_data:
+    driver: local
+networks:
+  travelo-overlay:
+    driver: overlay
+    attachable: true
